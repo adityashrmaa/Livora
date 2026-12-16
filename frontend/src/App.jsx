@@ -8,6 +8,7 @@ import {
   UserPlus, Handshake
 } from "lucide-react";
 
+import api from "./api/axios";
 /* The page-level presentational helpers intentionally close over app state. */
 /* eslint-disable react-hooks/static-components */
 
@@ -166,6 +167,18 @@ const [serviceListings, setServiceListings] = useState(() => {
   useEffect(() => localStorage.setItem("dwello-services", JSON.stringify(serviceListings)), [serviceListings]);
   useEffect(() => { if (user?.id) localStorage.setItem(`dwello-favorites-${user.id}`, JSON.stringify(favorites)); }, [favorites, user?.id]);
   useEffect(() => localStorage.setItem("dwello-bookings", JSON.stringify(bookings)), [bookings]);
+  useEffect(() => {
+    const legacyExpenses = readStore("dwello-expenses", []);
+    const cleanedLegacyExpenses = legacyExpenses.filter(expense => {
+      const title = String(expense.title || "").trim().toLowerCase();
+      const isOldWifiDemo =
+        title === "wi-fi" || title === "wifi" || title === "wi-fi bill" || title === "wifi bill";
+      return !(isOldWifiDemo && Number(expense.amount) === 1000);
+    });
+    if (cleanedLegacyExpenses.length !== legacyExpenses.length) {
+      localStorage.setItem("dwello-expenses", JSON.stringify(cleanedLegacyExpenses));
+    }
+  }, []);
   useEffect(() => { if (user?.id) localStorage.setItem(`dwello-expenses-${user.id}`, JSON.stringify(expenses)); }, [expenses, user?.id]);
   useEffect(() => localStorage.setItem("dwello-user", JSON.stringify(user)), [user]);
   useEffect(() => localStorage.setItem("dwello-accounts", JSON.stringify(accounts)), [accounts]);
@@ -178,7 +191,14 @@ const [serviceListings, setServiceListings] = useState(() => {
     if (!user?.id) return;
     const userGroups = readStore(`dwello-groups-${user.id}`, initialGroups);
     setFavorites(readStore(`dwello-favorites-${user.id}`, []));
-    setExpenses(readStore(`dwello-expenses-${user.id}`, []));
+    const savedExpenses = readStore(`dwello-expenses-${user.id}`, []);
+    const cleanedExpenses = savedExpenses.filter(expense => {
+      const title = String(expense.title || "").trim().toLowerCase();
+      const isOldWifiDemo =
+        title === "wi-fi" || title === "wifi" || title === "wi-fi bill" || title === "wifi bill";
+      return !(isOldWifiDemo && Number(expense.amount) === 1000);
+    });
+    setExpenses(cleanedExpenses);
     setGroups(userGroups);
     setSettlements(readStore(`dwello-settlements-${user.id}`, []));
     setSelectedGroupId(userGroups[0]?.id || "");
@@ -264,30 +284,87 @@ const bookItem = (item, kind) => {
   notify(`${kind} request submitted to ${provider.name}!`);
 };
 
-  const handleAuth = e => {
-    e.preventDefault();
-    const data = new FormData(e.currentTarget);
-    const name = String(data.get("name") || "").trim();
-    const email = String(data.get("email") || "").trim().toLowerCase();
-    const password = String(data.get("password") || "");
-    const role = String(data.get("role") || "customer");
+  
+const handleAuth = async (e) => {
+  e.preventDefault();
+
+  const data = new FormData(e.currentTarget);
+
+  const name = String(data.get("name") || "").trim();
+  const email = String(data.get("email") || "").trim().toLowerCase();
+  const password = String(data.get("password") || "");
+  const selectedRole = String(data.get("role") || "customer");
+
+  if (authMode === "register") {
+    if (name.length < 2) {
+      return notify("Please enter your full name");
+    }
+
+    if (password.length < 8) {
+      return notify("Use a password with at least 8 characters");
+    }
+  }
+
+  try {
+    const endpoint =
+      authMode === "login"
+        ? "/auth/login"
+        : "/auth/register";
+
+    const payload =
+      authMode === "login"
+        ? { email, password }
+        : {
+            name,
+            email,
+            password,
+            role: selectedRole === "provider" ? "PROVIDER" : "USER"
+          };
+
+    const response = await api.post(endpoint, payload);
+    const auth = response.data;
+
+    if (!auth.token) {
+      return notify("Authentication failed: token not received");
+    }
+
+    // Save JWT for future protected API requests
+    localStorage.setItem("livora-token", auth.token);
+
+    const loggedInUser = {
+      id: auth.userId,
+      name: auth.name,
+      email: auth.email,
+      role: String(auth.role || "USER").toLowerCase()
+    };
+
+    setUser(loggedInUser);
 
     if (authMode === "login") {
-      const account = accounts.find(item => item.email === email && item.password === password);
-      if (!account) return notify("Incorrect email or password. Register first or use a demo provider account.");
-      setUser({ id: account.id, name: account.name, email: account.email, role: account.role });
-      notify(`Welcome back, ${account.name}!`);
+      notify(`Welcome back, ${auth.name}!`);
+    } else if (loggedInUser.role === "provider") {
+      notify("Provider account created successfully!");
     } else {
-      if (name.length < 2) return notify("Please enter your full name");
-      if (password.length < 8) return notify("Use a password with at least 8 characters");
-      if (accounts.some(item => item.email === email)) return notify("An account with this email already exists");
-      const account = { id: `user-${createId()}`, name, email, password, role };
-      setAccounts(old => [...old, account]);
-      setUser({ id: account.id, name, email, role });
       notify("Account created successfully!");
     }
+
     navigate("dashboard");
-  };
+
+  } catch (error) {
+    const errorData = error.response?.data;
+
+    const message =
+      (typeof errorData === "string" && errorData) ||
+      errorData?.message ||
+      errorData?.error ||
+      (errorData && Object.values(errorData).find(
+        value => typeof value === "string"
+      )) ||
+      "Something went wrong. Please try again.";
+
+    notify(message);
+  }
+};
 
   
 
@@ -1900,7 +1977,9 @@ const ServicesPage = () => {
         <Button type="submit" className="mt-7 w-full">
           {authMode === "login" ? "Login to Livora" : "Create account"} <ArrowRight className="ml-2 inline" size={17} />
         </Button>
-        <p className="mt-4 text-center text-xs text-[#A99578]">Demo only: accounts are saved in this browser. Provider demo: homes@Livora.demo / Homes@123.</p>
+        <p className="mt-4 text-center text-xs text-[#A99578]">
+  Your account is securely authenticated using Livora's backend.
+</p>
       </form>
     </main>
   );
@@ -2513,7 +2592,19 @@ const ProviderPage = () => {
             {user ? (
               <>
                 <button onClick={() => navigate("dashboard")} className="flex items-center gap-2 rounded-xl bg-[#E5F3F0] px-4 py-2.5 text-sm font-bold text-[var(--dwello-secondary-dark)]"><User size={16} />{user.name.split(" ")[0]}</button>
-                <button onClick={() => { setUser(null); navigate("home"); notify("Logged out"); }} aria-label="Log out" className="rounded-xl p-2 text-[var(--dwello-muted)] hover:bg-[var(--dwello-sand)]"><LogOut size={18} /></button>
+                <button
+                  onClick={() => {
+                    localStorage.removeItem("livora-token");
+                    localStorage.removeItem("dwello-user");
+                    setUser(null);
+                    navigate("home");
+                    notify("Logged out");
+                  }}
+                  className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-[var(--dwello-muted)] hover:bg-[var(--dwello-sand)]"
+                >
+                  <LogOut size={16} />
+                  Logout
+                </button>
               </>
             ) : (
               <>
