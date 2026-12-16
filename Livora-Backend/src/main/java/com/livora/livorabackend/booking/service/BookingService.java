@@ -1,3 +1,4 @@
+
 package com.livora.livorabackend.booking.service;
 
 import com.livora.livorabackend.booking.dto.*;
@@ -16,12 +17,14 @@ import com.livora.livorabackend.appliance.repository.ApplianceRepository;
 import com.livora.livorabackend.localservice.entity.LocalService;
 import com.livora.livorabackend.localservice.repository.LocalServiceRepository;
 
+import com.livora.livorabackend.notification.entity.NotificationType;
+import com.livora.livorabackend.notification.service.NotificationService;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.time.LocalDate;
 import java.util.List;
 
 @Service
@@ -33,21 +36,25 @@ public class BookingService {
     private final PropertyRepository propertyRepository;
     private final ApplianceRepository applianceRepository;
     private final LocalServiceRepository localServiceRepository;
+    private final NotificationService notificationService;
 
     public BookingService(
             BookingRepository bookingRepository,
             UserRepository userRepository,
             PropertyRepository propertyRepository,
             ApplianceRepository applianceRepository,
-            LocalServiceRepository localServiceRepository
+            LocalServiceRepository localServiceRepository,
+            NotificationService notificationService
     ) {
         this.bookingRepository = bookingRepository;
         this.userRepository = userRepository;
         this.propertyRepository = propertyRepository;
         this.applianceRepository = applianceRepository;
         this.localServiceRepository = localServiceRepository;
+        this.notificationService = notificationService;
     }
 
+    // CREATE BOOKING
     public BookingResponse createBooking(
             CreateBookingRequest request,
             String email
@@ -101,9 +108,21 @@ public class BookingService {
         booking.setNotes(request.getNotes());
         booking.setStatus(BookingStatus.PENDING);
 
-        return mapResponse(bookingRepository.save(booking));
+        Booking savedBooking = bookingRepository.save(booking);
+
+        // Notify property owner / appliance owner / service provider
+        notificationService.createNotification(
+                owner,
+                customer,
+                NotificationType.BOOKING_REQUEST,
+                customer.getName() + " sent you a booking request.",
+                savedBooking.getId()
+        );
+
+        return mapResponse(savedBooking);
     }
 
+    // GET CUSTOMER BOOKINGS
     @Transactional(readOnly = true)
     public List<BookingResponse> getMyBookings(String email) {
         return bookingRepository
@@ -113,6 +132,7 @@ public class BookingService {
                 .toList();
     }
 
+    // GET RECEIVED BOOKINGS
     @Transactional(readOnly = true)
     public List<BookingResponse> getReceivedBookings(String email) {
         return bookingRepository.findAll().stream()
@@ -126,6 +146,7 @@ public class BookingService {
                 .toList();
     }
 
+    // UPDATE BOOKING STATUS
     public BookingResponse updateStatus(
             Long bookingId,
             BookingStatus newStatus,
@@ -164,9 +185,45 @@ public class BookingService {
         }
 
         booking.setStatus(newStatus);
-        return mapResponse(bookingRepository.save(booking));
+
+        Booking savedBooking = bookingRepository.save(booking);
+
+        // Notify customer about booking status
+        if (newStatus == BookingStatus.CONFIRMED) {
+
+            notificationService.createNotification(
+                    booking.getBookedBy(),
+                    owner,
+                    NotificationType.BOOKING_CONFIRMED,
+                    "Your booking has been confirmed.",
+                    booking.getId()
+            );
+
+        } else if (newStatus == BookingStatus.REJECTED) {
+
+            notificationService.createNotification(
+                    booking.getBookedBy(),
+                    owner,
+                    NotificationType.BOOKING_REJECTED,
+                    "Your booking has been rejected.",
+                    booking.getId()
+            );
+
+        } else if (newStatus == BookingStatus.COMPLETED) {
+
+            notificationService.createNotification(
+                    booking.getBookedBy(),
+                    owner,
+                    NotificationType.BOOKING_COMPLETED,
+                    "Your booking has been marked as completed.",
+                    booking.getId()
+            );
+        }
+
+        return mapResponse(savedBooking);
     }
 
+    // CANCEL BOOKING
     public BookingResponse cancelBooking(Long bookingId, String email) {
         Booking booking = getBooking(bookingId);
 
@@ -185,10 +242,28 @@ public class BookingService {
             );
         }
 
+        User owner = getResourceOwner(
+                booking.getResourceType(),
+                booking.getResourceId()
+        );
+
         booking.setStatus(BookingStatus.CANCELLED);
-        return mapResponse(bookingRepository.save(booking));
+
+        Booking savedBooking = bookingRepository.save(booking);
+
+        // Notify owner about cancellation
+        notificationService.createNotification(
+                owner,
+                booking.getBookedBy(),
+                NotificationType.BOOKING_CANCELLED,
+                booking.getBookedBy().getName() + " cancelled a booking.",
+                booking.getId()
+        );
+
+        return mapResponse(savedBooking);
     }
 
+    // FIND USER
     private User getUser(String email) {
         return userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResponseStatusException(
@@ -196,6 +271,7 @@ public class BookingService {
                 ));
     }
 
+    // FIND BOOKING
     private Booking getBooking(Long id) {
         return bookingRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(
@@ -203,6 +279,7 @@ public class BookingService {
                 ));
     }
 
+    // FIND RESOURCE OWNER
     private User getResourceOwner(
             BookingResourceType type,
             Long resourceId
@@ -247,6 +324,7 @@ public class BookingService {
         };
     }
 
+    // MAP BOOKING RESPONSE
     private BookingResponse mapResponse(Booking booking) {
         BookingResponse response = new BookingResponse();
 
