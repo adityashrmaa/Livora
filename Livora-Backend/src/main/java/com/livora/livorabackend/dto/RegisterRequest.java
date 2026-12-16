@@ -1,3 +1,4 @@
+
 package com.livora.livorabackend.dto;
 
 import jakarta.validation.constraints.Email;
@@ -17,6 +18,8 @@ public class RegisterRequest {
     @NotBlank(message = "Password is required")
     @Size(min = 8, message = "Password must contain at least 8 characters")
     private String password;
+
+    private String role = "USER";
 
     public String getName() {
         return name;
@@ -40,5 +43,13 @@ public class RegisterRequest {
 
     public void setPassword(String password) {
         this.password = password;
+    }
+
+    public String getRole() {
+        return role;
+    }
+
+    public void setRole(String role) {
+        this.role = role;
     }
 }

@@ -1,3 +1,4 @@
+
 package com.livora.livorabackend.service;
 
 import com.livora.livorabackend.dto.AuthResponse;
@@ -25,7 +26,6 @@ public class AuthService {
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
             JwtService jwtService) {
-
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
@@ -43,13 +43,24 @@ public class AuthService {
             );
         }
 
+        String requestedRole = request.getRole() == null
+                ? "USER"
+                : request.getRole().trim().toUpperCase();
+
+        // Public registration may create USER or PROVIDER only.
+        if (!requestedRole.equals("USER")
+                && !requestedRole.equals("PROVIDER")) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invalid registration role"
+            );
+        }
+
         User user = new User();
         user.setName(request.getName().trim());
         user.setEmail(email);
         user.setPassword(passwordEncoder.encode(request.getPassword()));
-
-        // Public registration always creates a normal USER.
-        user.setRole(Role.USER);
+        user.setRole(Role.valueOf(requestedRole));
 
         User savedUser = userRepository.save(user);
 
