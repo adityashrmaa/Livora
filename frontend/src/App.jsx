@@ -71,43 +71,87 @@ const money = value =>
 
 const createId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
+const toDisplayCategory = value => String(value || "").replaceAll("_", " ").toLowerCase()
+  .replace(/\b\w/g, letter => letter.toUpperCase());
+
+const normalizeProperty = item => ({
+  ...item,
+  id: item.id,
+  title: item.title,
+  location: [item.address, item.city].filter(Boolean).join(", "),
+  type: item.category === "FLAT" ? "Apartment" : item.category === "ROOM" ? "Studio" : toDisplayCategory(item.category),
+  price: Number(item.rent || 0),
+  providerId: item.ownerId,
+  providerName: item.ownerName || "Property Provider",
+  image: item.image || "https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?w=900",
+  available: item.available !== false,
+  description: item.description || "",
+  _resourceType: "PROPERTY"
+});
+
+const normalizeAppliance = item => ({
+  ...item,
+  id: item.id,
+  title: item.title,
+  name: item.title,
+  category: toDisplayCategory(item.category),
+  price: Number(item.monthlyRent || 0),
+  location: item.city || "",
+  providerId: item.ownerId,
+  providerName: item.ownerName || "Appliance Provider",
+  image: item.image || "https://images.unsplash.com/photo-1571175443880-49e1d25b2bc5?w=800",
+  available: item.available !== false,
+  _resourceType: "APPLIANCE"
+});
+
+const normalizeService = item => ({
+  ...item,
+  id: item.id,
+  title: item.title,
+  name: item.title,
+  category: toDisplayCategory(item.category),
+  price: Number(item.price || 0),
+  location: item.city || "",
+  providerId: item.providerId,
+  providerName: item.providerName || "Service Provider",
+  image: item.image || "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=800",
+  available: item.available !== false,
+  _resourceType: "LOCAL_SERVICE"
+});
+
+const normalizeBooking = item => ({
+  ...item,
+  id: item.id,
+  title: item.resourceTitle || "Livora booking",
+  kind: item.resourceType === "PROPERTY" ? "Property visit" :
+    item.resourceType === "APPLIANCE" ? "Appliance rental" : "Service booking",
+  itemId: item.resourceId,
+  customerName: item.customerName,
+  customerEmail: item.customerEmail,
+  providerName: item.ownerName,
+  startDate: item.startDate,
+  endDate: item.endDate,
+  location: "",
+  date: item.createdAt || item.startDate,
+  status: item.status === "CONFIRMED" ? "Accepted" :
+    item.status === "REJECTED" ? "Declined" :
+    item.status === "CANCELLED" ? "Cancelled" :
+    item.status === "COMPLETED" ? "Completed" : "Pending"
+});
+
+
 function App() {
   const [page, setPage] = useState("home");
   const [mobileMenu, setMobileMenu] = useState(false);
 
-  const [properties, setProperties] = useState(() => readStore("dwello-properties", initialProperties).map(property => ({
-    ...property,
-    providerId: property.providerId || "provider-homes",
-    providerName: property.providerName || "Livora Homes"
-  })));
-  const [applianceListings, setApplianceListings] = useState(() => readStore("dwello-appliances", appliances).map(item => ({ ...item, providerId: item.providerId || "provider-appliances", providerName: item.providerName || "Livora Appliances" })));
-const [serviceListings, setServiceListings] = useState(() => {
-  const savedServices = readStore("dwello-services", services);
-
-  const validServices =
-    Array.isArray(savedServices) && savedServices.length > 0
-      ? savedServices
-      : services;
-
-  return validServices.map(item => ({
-    ...item,
-    providerId: item.providerId || "provider-services",
-    providerName: item.providerName || "Livora Services"
-  }));
-});  const [favorites, setFavorites] = useState(() => readStore("dwello-favorites", []));
-  const [bookings, setBookings] = useState(() => {
-    const savedBookings = readStore("dwello-bookings", []);
-    const legacyVisits = readStore("dwello-requests", [])
-      .filter(request => !savedBookings.some(booking => String(booking.id) === String(request.id)))
-      .map(request => ({
-        ...request,
-        kind: request.kind || "Property visit",
-        providerId: request.providerId || "provider-homes",
-        providerName: request.providerName || "Livora Homes",
-        customerId: request.customerId || "legacy-customer"
-      }));
-    return [...savedBookings, ...legacyVisits];
-  });
+  // Marketplace data is loaded from the Spring Boot API, not demo localStorage.
+  const [properties, setProperties] = useState([]);
+  const [applianceListings, setApplianceListings] = useState([]);
+  const [serviceListings, setServiceListings] = useState([]);
+  const [favorites, setFavorites] = useState(() => readStore("dwello-favorites", []));
+  const [bookings, setBookings] = useState([]);
+  const [apiLoading, setApiLoading] = useState(false);
+  const [catalogEdit, setCatalogEdit] = useState(null);
   const [expenses, setExpenses] = useState(() => readStore("dwello-expenses", []));
   const [user, setUser] = useState(() => {
     const saved = readStore("dwello-user", null);
@@ -160,13 +204,9 @@ const [serviceListings, setServiceListings] = useState(() => {
   const [listingForm, setListingForm] = useState({
     title: "", location: "", price: "", type: "Apartment", image: ""
   });
-  const [catalogForm, setCatalogForm] = useState({ kind: "appliance", name: "", category: "", price: "", description: "", image: "" });
+  const [catalogForm, setCatalogForm] = useState({ kind: "appliance", name: "", category: "", price: "", description: "", image: "", city: "Greater Noida" });
 
-  useEffect(() => localStorage.setItem("dwello-properties", JSON.stringify(properties)), [properties]);
-  useEffect(() => localStorage.setItem("dwello-appliances", JSON.stringify(applianceListings)), [applianceListings]);
-  useEffect(() => localStorage.setItem("dwello-services", JSON.stringify(serviceListings)), [serviceListings]);
   useEffect(() => { if (user?.id) localStorage.setItem(`dwello-favorites-${user.id}`, JSON.stringify(favorites)); }, [favorites, user?.id]);
-  useEffect(() => localStorage.setItem("dwello-bookings", JSON.stringify(bookings)), [bookings]);
   useEffect(() => {
     const legacyExpenses = readStore("dwello-expenses", []);
     const cleanedLegacyExpenses = legacyExpenses.filter(expense => {
@@ -205,6 +245,68 @@ const [serviceListings, setServiceListings] = useState(() => {
   }, [user?.id]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
+  // Load live marketplace data and the authenticated user's own bookings.
+  useEffect(() => {
+    let active = true;
+    const loadMarketplace = async () => {
+      setApiLoading(true);
+      const [propertyResult, applianceResult, serviceResult] = await Promise.allSettled([
+        api.get("/properties"),
+        api.get("/appliances"),
+        api.get("/services")
+      ]);
+      if (!active) return;
+      if (propertyResult.status === "fulfilled") {
+        setProperties((propertyResult.value.data || []).map(normalizeProperty));
+      } else {
+        console.error("Could not load properties", propertyResult.reason);
+        setProperties([]);
+      }
+      if (applianceResult.status === "fulfilled") {
+        setApplianceListings((applianceResult.value.data || []).map(normalizeAppliance));
+      } else {
+        console.error("Could not load appliances", applianceResult.reason);
+        setApplianceListings([]);
+      }
+      if (serviceResult.status === "fulfilled") {
+        setServiceListings((serviceResult.value.data || []).map(normalizeService));
+      } else {
+        console.error("Could not load services", serviceResult.reason);
+        setServiceListings([]);
+      }
+      setApiLoading(false);
+    };
+    loadMarketplace();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!user || !localStorage.getItem("livora-token")) {
+      setBookings([]);
+      return () => { active = false; };
+    }
+    const endpoint = user.role === "provider" ? "/bookings/received" : "/bookings/my";
+    api.get(endpoint)
+      .then(response => {
+        if (active) setBookings((response.data || []).map(normalizeBooking));
+      })
+      .catch(error => {
+        console.error("Could not load bookings", error);
+        if (active) setBookings([]);
+      });
+    return () => { active = false; };
+  }, [user?.id, user?.role]);
+
+  const refreshMarketplace = async () => {
+    const [p, a, s] = await Promise.all([
+      api.get("/properties"), api.get("/appliances"), api.get("/services")
+    ]);
+    setProperties((p.data || []).map(normalizeProperty));
+    setApplianceListings((a.data || []).map(normalizeAppliance));
+    setServiceListings((s.data || []).map(normalizeService));
+  };
+
   const notify = message => {
     setNotice(message);
     setTimeout(() => setNotice(""), 2800);
@@ -238,53 +340,65 @@ const [serviceListings, setServiceListings] = useState(() => {
   };
 };
 
-const bookItem = (item, kind) => {
+const bookItem = async (item, kind) => {
   if (!user) {
     setAuthMode("login");
     navigate("auth");
     notify("Please log in to continue");
     return;
   }
+  if (user.role === "provider") {
+    notify("Provider accounts cannot book listings. Use a customer account.");
+    return;
+  }
 
-  let requestDetails = {};
+  const today = new Date();
+  const localDate = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,"0")}-${String(today.getDate()).padStart(2,"0")}`;
+  let startDate = localDate;
+  let endDate = localDate;
+  let notes = "";
+
   if (kind === "Appliance rental") {
     const months = window.prompt("Rental duration in months (minimum 1)", "3");
     if (months === null) return;
     if (!Number.isInteger(Number(months)) || Number(months) < 1) return notify("Enter a valid rental duration");
-    requestDetails = { rentalMonths: Number(months) };
+    const end = new Date(`${localDate}T12:00:00`);
+    end.setMonth(end.getMonth() + Number(months));
+    endDate = `${end.getFullYear()}-${String(end.getMonth()+1).padStart(2,"0")}-${String(end.getDate()).padStart(2,"0")}`;
+    notes = `Rental duration: ${months} month(s)`;
   }
   if (kind === "Service booking") {
-    const appointmentDate = window.prompt("Preferred appointment date (YYYY-MM-DD)", new Date().toISOString().slice(0, 10));
+    const appointmentDate = window.prompt("Preferred appointment date (YYYY-MM-DD)", localDate);
     if (appointmentDate === null) return;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(appointmentDate)) return notify("Use the YYYY-MM-DD date format");
-    requestDetails = { appointmentDate };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(appointmentDate) || appointmentDate < localDate) {
+      return notify("Enter a valid date today or later");
+    }
+    startDate = appointmentDate;
+    endDate = appointmentDate;
   }
 
-  const provider = providerFor(item, kind);
-  setBookings(old => [
-    {
-      id: createId(),
-      title: item.title || item.name,
-      kind,
-      itemId: item.id,
-      location: item.location || "",
-      price: item.price || 0,
-      providerId: provider.id,
-      providerName: provider.name,
-      customerId: user.id,
-      customerName: user.name,
-      customerEmail: user.email,
-      ...requestDetails,
-      date: new Date().toLocaleDateString(),
-      status: "Pending",
-    },
-    ...old,
-  ]);
+  const resourceType = item._resourceType ||
+    (kind === "Property visit" ? "PROPERTY" : kind === "Appliance rental" ? "APPLIANCE" : "LOCAL_SERVICE");
 
-  notify(`${kind} request submitted to ${provider.name}!`);
+  try {
+    const response = await api.post("/bookings", {
+      resourceType,
+      resourceId: Number(item.id),
+      startDate,
+      endDate,
+      notes
+    });
+    const savedBooking = normalizeBooking(response.data);
+    setBookings(old => [savedBooking, ...old]);
+    notify(`${kind} request sent successfully!`);
+  } catch (error) {
+    const message = error.response?.data?.message || error.response?.data?.error ||
+      (typeof error.response?.data === "string" ? error.response.data : null) ||
+      "Could not submit booking. Please check the dates and try again.";
+    notify(message);
+  }
 };
 
-  
 const handleAuth = async (e) => {
   e.preventDefault();
 
@@ -348,7 +462,7 @@ const handleAuth = async (e) => {
       notify("Account created successfully!");
     }
 
-    navigate("dashboard");
+    navigate(loggedInUser.role === "provider" ? "provider" : "dashboard");
 
   } catch (error) {
     const errorData = error.response?.data;
@@ -379,68 +493,71 @@ const resetListingForm = () => {
   });
 };
 
-const addListing = e => {
+const addListing = async e => {
   e.preventDefault();
-
-  if (
-    !listingForm.title.trim() ||
-    !listingForm.location.trim() ||
-    !listingForm.price ||
-    Number(listingForm.price) <= 0
-  ) {
+  if (!listingForm.title.trim() || !listingForm.location.trim() || Number(listingForm.price) <= 0) {
     return notify("Please enter valid listing details");
   }
-
-  const newListing = {
-    id: createId(),
-    ...listingForm,
-    providerId: user?.id || "provider-homes",
-    providerName: user?.name || "Livora Homes",
-    price: Number(listingForm.price),
-    image: listingForm.image.trim() ||
-      "https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?w=900",
-    beds: 1,
-    rating: 5,
-    available: true,
-    description: "New property listed on Livora."
+  const parts = listingForm.location.split(",");
+  const city = parts.length > 1 ? parts[parts.length - 1].trim() : "Greater Noida";
+  const address = parts.length > 1 ? parts.slice(0, -1).join(",").trim() : listingForm.location.trim();
+  const category = listingForm.type === "PG" ? "PG" : listingForm.type === "Studio" ? "ROOM" : "FLAT";
+  const payload = {
+    category,
+    title: listingForm.title.trim(),
+    description: "Property listed on Livora.",
+    rent: Number(listingForm.price),
+    securityDeposit: 0,
+    address,
+    city,
+    furnishingStatus: "UNFURNISHED"
   };
-
-  setProperties(old => [newListing, ...old]);
-  resetListingForm();
-  notify("Property published successfully!");
-};
-
-const toggleListingAvailability = id => {
-  setProperties(old =>
-    old.map(property =>
-      String(property.id) === String(id)
-        ? { ...property, available: property.available === false }
-        : property
-    )
-  );
-
-  notify("Listing availability updated!");
-};
-
-const deleteListing = id => {
-  if (!window.confirm("Are you sure you want to delete this listing?")) {
-    return;
-  }
-
-  setProperties(old =>
-    old.filter(property => String(property.id) !== String(id))
-  );
-
-  if (String(editingListingId) === String(id)) {
+  try {
+    const response = await api.post("/properties", payload);
+    setProperties(old => [normalizeProperty(response.data), ...old]);
     resetListingForm();
+    notify("Property published to Livora marketplace!");
+  } catch (error) {
+    notify(error.response?.data?.message || "Could not publish property. Check all required details.");
   }
+};
 
-  notify("Listing deleted successfully!");
+const toggleListingAvailability = async id => {
+  const property = properties.find(item => String(item.id) === String(id));
+  if (!property) return;
+  try {
+    const response = await api.put(`/properties/${id}`, {
+      category: property._resourceType ? property.category : (property.type === "PG" ? "PG" : property.type === "Studio" ? "ROOM" : "FLAT"),
+      title: property.title,
+      description: property.description || "",
+      rent: Number(property.price),
+      securityDeposit: Number(property.securityDeposit || 0),
+      address: property.address || property.location?.split(",").slice(0, -1).join(",").trim() || property.location,
+      city: property.city || property.location?.split(",").slice(-1)[0]?.trim() || "Greater Noida",
+      furnishingStatus: property.furnishingStatus || "UNFURNISHED",
+      available: property.available === false
+    });
+    setProperties(old => old.map(item => String(item.id) === String(id) ? normalizeProperty(response.data) : item));
+    notify("Listing availability updated!");
+  } catch (error) {
+    notify(error.response?.data?.message || "Could not update availability.");
+  }
+};
+
+const deleteListing = async id => {
+  if (!window.confirm("Are you sure you want to delete this listing?")) return;
+  try {
+    await api.delete(`/properties/${id}`);
+    setProperties(old => old.filter(property => String(property.id) !== String(id)));
+    if (String(editingListingId) === String(id)) resetListingForm();
+    notify("Listing deleted successfully!");
+  } catch (error) {
+    notify(error.response?.data?.message || "Could not delete listing.");
+  }
 };
 
 const startEditListing = property => {
   setEditingListingId(property.id);
-
   setListingForm({
     title: property.title || "",
     location: property.location || "",
@@ -448,40 +565,37 @@ const startEditListing = property => {
     type: property.type || "Apartment",
     image: property.image || ""
   });
-
-  document.getElementById("listing-form-section")
-    ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  document.getElementById("listing-form-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
 };
 
-const updateListing = e => {
+const updateListing = async e => {
   e.preventDefault();
-
   if (editingListingId === null) return;
-
-  if (
-    !listingForm.title.trim() ||
-    !listingForm.location.trim() ||
-    !listingForm.price ||
-    Number(listingForm.price) <= 0
-  ) {
+  if (!listingForm.title.trim() || !listingForm.location.trim() || Number(listingForm.price) <= 0) {
     return notify("Please enter valid listing details");
   }
-
-  setProperties(old =>
-    old.map(property =>
-      String(property.id) === String(editingListingId)
-        ? {
-            ...property,
-            ...listingForm,
-            price: Number(listingForm.price),
-            image: listingForm.image.trim() || property.image
-          }
-        : property
-    )
-  );
-
-  resetListingForm();
-  notify("Listing updated successfully!");
+  const current = properties.find(item => String(item.id) === String(editingListingId));
+  const parts = listingForm.location.split(",");
+  const city = parts.length > 1 ? parts[parts.length - 1].trim() : "Greater Noida";
+  const address = parts.length > 1 ? parts.slice(0, -1).join(",").trim() : listingForm.location.trim();
+  try {
+    const response = await api.put(`/properties/${editingListingId}`, {
+      category: listingForm.type === "PG" ? "PG" : listingForm.type === "Studio" ? "ROOM" : "FLAT",
+      title: listingForm.title.trim(),
+      description: current?.description || "",
+      rent: Number(listingForm.price),
+      securityDeposit: Number(current?.securityDeposit || 0),
+      address,
+      city,
+      furnishingStatus: current?.furnishingStatus || "UNFURNISHED",
+      available: current?.available !== false
+    });
+    setProperties(old => old.map(item => String(item.id) === String(editingListingId) ? normalizeProperty(response.data) : item));
+    resetListingForm();
+    notify("Listing updated successfully!");
+  } catch (error) {
+    notify(error.response?.data?.message || "Could not update listing.");
+  }
 };
 
 const saveProviderProfile = e => {
@@ -489,13 +603,18 @@ const saveProviderProfile = e => {
   notify("Provider profile saved successfully!");
 };
 
-const updateBookingStatus = (requestId, status) => {
-  setBookings(old => old.map(item =>
-    String(item.id) === String(requestId) ? { ...item, status } : item
-  ));
-  notify(`Request marked ${status.toLowerCase()}`);
+const updateBookingStatus = async (requestId, status) => {
+  const apiStatus = status === "Accepted" ? "CONFIRMED" :
+    status === "Declined" ? "REJECTED" : status.toUpperCase();
+  try {
+    const response = await api.patch(`/bookings/${requestId}/status`, { status: apiStatus });
+    const updated = normalizeBooking(response.data);
+    setBookings(old => old.map(item => String(item.id) === String(requestId) ? updated : item));
+    notify(`Request marked ${status.toLowerCase()}`);
+  } catch (error) {
+    notify(error.response?.data?.message || "Could not update booking status.");
+  }
 };
-
 
   const publicProperties = properties.filter(property => property.available !== false);
 
@@ -1986,7 +2105,7 @@ const ServicesPage = () => {
 
   const DashboardPage = () => {
     const savedProperties = properties.filter(p => favorites.includes(p.id));
-    const customerBookings = bookings.filter(item => item.customerId === user?.id || (!item.customerId && item.customerEmail === user?.email));
+    const customerBookings = bookings;
     const pendingBookings = customerBookings.filter(item => (item.status || "Pending") === "Pending");
 
    
@@ -2157,7 +2276,7 @@ const ProviderPage = () => {
       <main className="mx-auto max-w-3xl px-5 py-16 text-center">
         <Building2 size={44} className="mx-auto text-[var(--dwello-secondary)]" />
         <h1 className="mt-5 text-3xl font-extrabold">Provider access required</h1>
-        <p className="mx-auto mt-3 max-w-lg text-[var(--dwello-muted)]">Register a provider account or log in with a provider demo account to manage your own listings and incoming requests.</p>
+        <p className="mx-auto mt-3 max-w-lg text-[var(--dwello-muted)]">Log in with a provider account to manage your listings and incoming customer requests.</p>
         <Button onClick={() => { setAuthMode("login"); navigate("auth"); }} className="mt-7">Log in as provider</Button>
       </main>
     );
@@ -2173,14 +2292,16 @@ const ProviderPage = () => {
     ...old,
     [user.id]: typeof updater === "function" ? updater(old[user.id] || providerProfile) : updater
   }));
-  const myListings = properties.filter(item => item.providerId === user.id);
-  const providerBookings = bookings.filter(item => item.providerId === user.id);
+  const myListings = properties.filter(item => String(item.providerId) === String(user.id));
+  const myCatalogListings = [
+    ...applianceListings.filter(item => String(item.providerId) === String(user.id)),
+    ...serviceListings.filter(item => String(item.providerId) === String(user.id))
+  ];
+  const providerBookings = bookings;
 
-  const availableCount = myListings.filter(
-    item => item.available !== false
-  ).length;
-
-  const unavailableCount = myListings.length - availableCount;
+  const allProviderListings = [...myListings, ...myCatalogListings];
+  const availableCount = allProviderListings.filter(item => item.available !== false).length;
+  const unavailableCount = allProviderListings.length - availableCount;
 
   const handleSubmit = e => {
     if (editingListingId !== null) {
@@ -2190,20 +2311,115 @@ const ProviderPage = () => {
     }
   };
 
-  const addCatalogItem = e => {
-    e.preventDefault();
-    if (!catalogForm.name.trim() || !catalogForm.category.trim() || Number(catalogForm.price) <= 0) return notify("Enter valid catalogue details");
-    const item = {
-      id: createId(), name: catalogForm.name.trim(), category: catalogForm.category.trim(),
-      price: Number(catalogForm.price), description: catalogForm.description.trim() || "Available on Livora.",
-      image: catalogForm.image.trim() || "https://images.unsplash.com/photo-1556911220-e15b29be8c8f?w=800",
-      providerId: user.id, providerName: providerProfile.businessName || user.name,
-      ...(catalogForm.kind === "service" ? { rating: 5, icon: Wrench } : {})
+  const catalogPayload = (kind, form, available = true) => {
+    if (kind === "appliance") {
+      return {
+        category: form.category,
+        title: form.name.trim(),
+        description: form.description.trim(),
+        monthlyRent: Number(form.price),
+        securityDeposit: 0,
+        city: form.city.trim() || "Greater Noida",
+        condition: "GOOD",
+        ...(catalogEdit ? { available } : {})
+      };
+    }
+    return {
+      category: form.category,
+      title: form.name.trim(),
+      description: form.description.trim(),
+      price: Number(form.price),
+      city: form.city.trim() || "Greater Noida",
+      experienceYears: 0,
+      ...(catalogEdit ? { available } : {})
     };
-    if (catalogForm.kind === "service") setServiceListings(old => [item, ...old]);
-    else setApplianceListings(old => [item, ...old]);
-    setCatalogForm({ kind: catalogForm.kind, name: "", category: "", price: "", description: "", image: "" });
-    notify("Catalogue item published!");
+  };
+
+  const addCatalogItem = async e => {
+    e.preventDefault();
+    if (!catalogForm.name.trim() || !catalogForm.category.trim() || Number(catalogForm.price) <= 0) {
+      return notify("Enter valid catalogue details");
+    }
+    if (!catalogForm.city.trim()) return notify("Enter the city for this listing");
+    const kind = catalogForm.kind;
+    const base = kind === "service" ? "/services" : "/appliances";
+    try {
+      let response;
+      if (catalogEdit) {
+        response = await api.put(`${base}/${catalogEdit.id}`, catalogPayload(kind, catalogForm, catalogEdit.available));
+      } else {
+        response = await api.post(base, catalogPayload(kind, catalogForm));
+      }
+      const normalized = kind === "service" ? normalizeService(response.data) : normalizeAppliance(response.data);
+      if (kind === "service") {
+        setServiceListings(old => catalogEdit
+          ? old.map(item => String(item.id) === String(catalogEdit.id) ? normalized : item)
+          : [normalized, ...old]);
+      } else {
+        setApplianceListings(old => catalogEdit
+          ? old.map(item => String(item.id) === String(catalogEdit.id) ? normalized : item)
+          : [normalized, ...old]);
+      }
+      setCatalogEdit(null);
+      setCatalogForm({ kind, name: "", category: "", price: "", description: "", image: "", city: "Greater Noida" });
+      notify(catalogEdit ? "Catalogue listing updated!" : "Catalogue item published to marketplace!");
+    } catch (error) {
+      notify(error.response?.data?.message || "Could not save catalogue item. Check the selected category.");
+    }
+  };
+
+  const editCatalogItem = item => {
+    const kind = item._resourceType === "LOCAL_SERVICE" ? "service" : "appliance";
+    setCatalogEdit({ id: item.id, kind, available: item.available !== false });
+    setCatalogForm({
+      kind,
+      name: item.title || item.name || "",
+      category: String(item.category || "").toUpperCase().replaceAll(" ", "_"),
+      price: String(item.price || ""),
+      description: item.description || "",
+      image: item.image || "",
+      city: item.city || item.location || "Greater Noida"
+    });
+    document.getElementById("catalog-form-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const toggleCatalogAvailability = async item => {
+    const kind = item._resourceType === "LOCAL_SERVICE" ? "service" : "appliance";
+    const base = kind === "service" ? "/services" : "/appliances";
+    const available = item.available === false;
+    const form = {
+      name: item.title || item.name,
+      category: String(item.category || "").toUpperCase().replaceAll(" ", "_"),
+      price: item.price,
+      description: item.description || "",
+      city: item.city || item.location || "Greater Noida"
+    };
+    try {
+      const response = await api.put(`${base}/${item.id}`, {
+        ...catalogPayload(kind, form, available),
+        available,
+        ...(kind === "appliance" ? { condition: item.condition || "GOOD" } : { experienceYears: item.experienceYears || 0 })
+      });
+      const normalized = kind === "service" ? normalizeService(response.data) : normalizeAppliance(response.data);
+      if (kind === "service") setServiceListings(old => old.map(row => String(row.id) === String(item.id) ? normalized : row));
+      else setApplianceListings(old => old.map(row => String(row.id) === String(item.id) ? normalized : row));
+      notify("Availability updated!");
+    } catch (error) {
+      notify(error.response?.data?.message || "Could not update availability.");
+    }
+  };
+
+  const deleteCatalogItem = async item => {
+    if (!window.confirm("Delete this catalogue listing?")) return;
+    const kind = item._resourceType === "LOCAL_SERVICE" ? "service" : "appliance";
+    try {
+      await api.delete(`${kind === "service" ? "/services" : "/appliances"}/${item.id}`);
+      if (kind === "service") setServiceListings(old => old.filter(row => String(row.id) !== String(item.id)));
+      else setApplianceListings(old => old.filter(row => String(row.id) !== String(item.id)));
+      notify("Catalogue listing deleted.");
+    } catch (error) {
+      notify(error.response?.data?.message || "Could not delete listing.");
+    }
   };
 
   return (
@@ -2212,13 +2428,13 @@ const ProviderPage = () => {
       <SectionTitle
         eyebrow="Partner portal"
         title="Provider Portal"
-        subtitle="Manage your provider profile, property listings and incoming customer enquiries from one place."
+        subtitle="Manage properties, appliances, local services and customer booking requests from one place."
       />
 
       <div className="mb-7 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--dwello-border)] bg-[#E5F3F0] p-5">
         <div>
           <p className="text-sm font-bold text-[var(--dwello-text)]">Welcome, {providerProfile.contactName || user?.name || "Provider"}</p>
-          <p className="mt-1 text-xs text-[var(--dwello-secondary-dark)]">Your provider workspace is ready. Changes are saved in this browser demo.</p>
+          <p className="mt-1 text-xs text-[var(--dwello-secondary-dark)]">Your provider workspace is connected to the Livora marketplace.</p>
         </div>
         <span className="rounded-full bg-[var(--dwello-surface)] px-3 py-2 text-xs font-bold text-[var(--dwello-secondary-dark)]">Provider workspace</span>
       </div>
@@ -2229,7 +2445,7 @@ const ProviderPage = () => {
         <div className="rounded-2xl border border-[var(--dwello-border)] bg-[var(--dwello-surface)] p-6 shadow-sm">
           <p className="text-sm font-medium text-[var(--dwello-muted)]">Total Listings</p>
           <h3 className="mt-3 text-3xl font-extrabold text-[var(--dwello-text)]">
-            {myListings.length}
+            {allProviderListings.length}
           </h3>
         </div>
 
@@ -2283,7 +2499,7 @@ const ProviderPage = () => {
       {/* Customer Requests */}
       <section className="mb-10 rounded-2xl border border-[var(--dwello-border)] bg-[var(--dwello-surface)] p-6 shadow-sm sm:p-7">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <div><h2 className="text-xl font-extrabold text-[var(--dwello-text)]">Customer Requests</h2><p className="mt-1 text-sm text-[var(--dwello-muted)]">Review property visits, appliance rentals and service requests assigned to you.</p></div>
+          <div><h2 className="text-xl font-extrabold text-[var(--dwello-text)]">Customer Requests</h2><p className="mt-1 text-sm text-[var(--dwello-muted)]">Review booking requests for all your published listings.</p></div>
           <span className="rounded-full bg-[#E5F3F0] px-3 py-2 text-xs font-bold text-[var(--dwello-secondary-dark)]">{providerBookings.length} total</span>
         </div>
         {providerBookings.length ? (
@@ -2304,7 +2520,7 @@ const ProviderPage = () => {
             ))}
           </div>
         ) : (
-          <div className="rounded-xl bg-[var(--dwello-surface)] px-5 py-10 text-center"><CalendarDays size={30} className="mx-auto text-[#A99578]" /><p className="mt-3 font-bold text-[var(--dwello-text)]">No customer requests yet</p><p className="mt-1 text-sm text-[var(--dwello-muted)]">New property visit enquiries will appear here.</p></div>
+          <div className="rounded-xl bg-[var(--dwello-surface)] px-5 py-10 text-center"><CalendarDays size={30} className="mx-auto text-[#A99578]" /><p className="mt-3 font-bold text-[var(--dwello-text)]">No customer requests yet</p><p className="mt-1 text-sm text-[var(--dwello-muted)]">New customer booking requests will appear here.</p></div>
         )}
       </section>
 
@@ -2416,17 +2632,24 @@ const ProviderPage = () => {
         </form>
       </section>
 
-      <section className="mt-10 rounded-2xl border border-[var(--dwello-border)] bg-[var(--dwello-surface)] p-7 shadow-sm">
-        <h2 className="text-xl font-extrabold text-[var(--dwello-text)]">Publish an appliance or service</h2>
+      <section id="catalog-form-section" className="mt-10 scroll-mt-24 rounded-2xl border border-[var(--dwello-border)] bg-[var(--dwello-surface)] p-7 shadow-sm">
+        <h2 className="text-xl font-extrabold text-[var(--dwello-text)]">{catalogEdit ? "Edit appliance or service" : "Publish an appliance or service"}</h2>
         <p className="mt-2 text-sm text-[var(--dwello-muted)]">Add catalogue items that customers can rent or book from the public marketplace.</p>
         <form onSubmit={addCatalogItem} className="mt-5 grid gap-4 sm:grid-cols-2">
-          <select value={catalogForm.kind} onChange={e => setCatalogForm(old => ({ ...old, kind: e.target.value }))} className="rounded-xl border px-4 py-3 text-sm"><option value="appliance">Appliance rental</option><option value="service">Local service</option></select>
+          <select value={catalogForm.kind} disabled={!!catalogEdit} onChange={e => setCatalogForm(old => ({ ...old, kind: e.target.value, category: "" }))} className="rounded-xl border px-4 py-3 text-sm"><option value="appliance">Appliance rental</option><option value="service">Local service</option></select>
           <input required value={catalogForm.name} onChange={e => setCatalogForm(old => ({ ...old, name: e.target.value }))} placeholder="Item or service name" className="rounded-xl border px-4 py-3 text-sm" />
-          <input required value={catalogForm.category} onChange={e => setCatalogForm(old => ({ ...old, category: e.target.value }))} placeholder="Category" className="rounded-xl border px-4 py-3 text-sm" />
+          <select required value={catalogForm.category} onChange={e => setCatalogForm(old => ({ ...old, category: e.target.value }))} className="rounded-xl border px-4 py-3 text-sm">
+            <option value="">Select category</option>
+            {(catalogForm.kind === "appliance"
+              ? [["AC","Air Conditioner"],["REFRIGERATOR","Refrigerator"],["WASHING_MACHINE","Washing Machine"],["TELEVISION","Television"],["MICROWAVE","Microwave"],["FURNITURE","Furniture"],["OTHER","Other"]]
+              : [["COOK","Cook"],["MAID","Maid"],["CLEANER","Cleaner"],["ELECTRICIAN","Electrician"],["PLUMBER","Plumber"],["CARPENTER","Carpenter"],["PAINTER","Painter"],["AC_REPAIR","AC Repair"],["PEST_CONTROL","Pest Control"],["PACKERS_MOVERS","Packers & Movers"],["OTHER","Other"]]
+            ).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
           <input required min="1" type="number" value={catalogForm.price} onChange={e => setCatalogForm(old => ({ ...old, price: e.target.value }))} placeholder="Starting monthly price (₹)" className="rounded-xl border px-4 py-3 text-sm" />
           <input value={catalogForm.image} onChange={e => setCatalogForm(old => ({ ...old, image: e.target.value }))} placeholder="Image URL (optional)" className="rounded-xl border px-4 py-3 text-sm" />
           <input value={catalogForm.description} onChange={e => setCatalogForm(old => ({ ...old, description: e.target.value }))} placeholder="Short description" className="rounded-xl border px-4 py-3 text-sm" />
-          <div className="sm:col-span-2"><Button type="submit">Publish catalogue item</Button></div>
+          <input required value={catalogForm.city} onChange={e => setCatalogForm(old => ({ ...old, city: e.target.value }))} placeholder="City (e.g. Greater Noida)" className="rounded-xl border px-4 py-3 text-sm" />
+          <div className="sm:col-span-2 flex flex-wrap gap-3"><Button type="submit">{catalogEdit ? "Save catalogue changes" : "Publish catalogue item"}</Button>{catalogEdit && <Button type="button" variant="outline" onClick={() => { setCatalogEdit(null); setCatalogForm({ kind: "appliance", name: "", category: "", price: "", description: "", image: "", city: "Greater Noida" }); }}>Cancel edit</Button>}</div>
         </form>
       </section>
 
@@ -2437,12 +2660,12 @@ const ProviderPage = () => {
           <div>
             <h2 className="text-2xl font-extrabold text-[var(--dwello-text)]">My Listings</h2>
             <p className="mt-1 text-sm text-[var(--dwello-muted)]">
-              Manage all your published properties.
+              Manage all your published listings.
             </p>
           </div>
 
           <span className="rounded-full bg-[#E5F3F0] px-4 py-2 text-sm font-bold text-[var(--dwello-secondary)]">
-            {myListings.length} Properties
+            {allProviderListings.length} Listings
           </span>
         </div>
 
@@ -2554,14 +2777,44 @@ const ProviderPage = () => {
 
       </section>
 
+      <section className="mt-12">
+        <div className="mb-6 flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-2xl font-extrabold text-[var(--dwello-text)]">My Appliances & Services</h2>
+            <p className="mt-1 text-sm text-[var(--dwello-muted)]">Manage your published catalogue listings.</p>
+          </div>
+          <span className="rounded-full bg-[#E5F3F0] px-4 py-2 text-sm font-bold text-[var(--dwello-secondary)]">{myCatalogListings.length} Listings</span>
+        </div>
+        {myCatalogListings.length ? (
+          <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+            {myCatalogListings.map(item => (
+              <article key={`${item._resourceType}-${item.id}`} className="rounded-2xl border border-[var(--dwello-border)] bg-[var(--dwello-surface)] p-5 shadow-sm">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <span className="text-xs font-bold uppercase tracking-wide text-[var(--dwello-secondary)]">{item._resourceType === "LOCAL_SERVICE" ? "Local service" : "Appliance"}</span>
+                    <h3 className="mt-2 font-bold text-[var(--dwello-text)]">{item.title}</h3>
+                    <p className="mt-1 text-sm text-[var(--dwello-muted)]">{item.category} · {item.city || item.location}</p>
+                  </div>
+                  <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${item.available === false ? "bg-[#FBE3DD] text-[var(--dwello-primary-dark)]" : "bg-green-100 text-green-700"}`}>{item.available === false ? "Unavailable" : "Available"}</span>
+                </div>
+                <p className="mt-4 text-xl font-extrabold text-[var(--dwello-secondary)]">₹{Number(item.price || 0).toLocaleString("en-IN")}<span className="text-xs font-normal text-[#A99578]"> /month</span></p>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => editCatalogItem(item)} className="flex-1 rounded-xl bg-[var(--dwello-primary)] px-3 py-2.5 text-sm font-semibold text-white">Edit</button>
+                  <button type="button" onClick={() => toggleCatalogAvailability(item)} className="flex-1 rounded-xl border px-3 py-2.5 text-sm font-semibold">{item.available === false ? "Make available" : "Unavailable"}</button>
+                  <button type="button" onClick={() => deleteCatalogItem(item)} className="w-full rounded-xl border border-red-200 px-3 py-2.5 text-sm font-semibold text-red-600">Delete listing</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : <div className="rounded-2xl border border-dashed border-[var(--dwello-border)] bg-[var(--dwello-surface)] p-10 text-center text-sm text-[var(--dwello-muted)]">You have not published any appliances or services yet.</div>}
+      </section>
+
       {/* Partner Benefits */}
       <div className="mt-10 rounded-2xl bg-[#E5F3F0] p-6">
         <h3 className="font-bold text-[var(--dwello-text)]">Partner benefits</h3>
         <p className="mt-2 text-sm leading-6 text-[var(--dwello-secondary-dark)]">
-          Showcase your property to people looking for accommodation.
-          Manage your listings and availability directly through Livora.
-          This is a frontend demo portal; real provider verification and
-          listing moderation will be implemented with the backend.
+          Showcase your properties, appliances and services to customers.
+          Manage listings, availability and booking requests directly through Livora.
         </p>
       </div>
 
@@ -2591,7 +2844,7 @@ const ProviderPage = () => {
             <button onClick={() => navigate("provider")} className="text-sm font-semibold text-[var(--dwello-muted)] hover:text-[var(--dwello-secondary)]">Provider Portal</button>
             {user ? (
               <>
-                <button onClick={() => navigate("dashboard")} className="flex items-center gap-2 rounded-xl bg-[#E5F3F0] px-4 py-2.5 text-sm font-bold text-[var(--dwello-secondary-dark)]"><User size={16} />{user.name.split(" ")[0]}</button>
+                <button onClick={() => navigate(user.role === "provider" ? "provider" : "dashboard")} className="flex items-center gap-2 rounded-xl bg-[#E5F3F0] px-4 py-2.5 text-sm font-bold text-[var(--dwello-secondary-dark)]"><User size={16} />{user.name.split(" ")[0]}</button>
                 <button
                   onClick={() => {
                     localStorage.removeItem("livora-token");
@@ -2625,7 +2878,7 @@ const ProviderPage = () => {
               <button key={target} onClick={() => navigate(target)} className="block w-full border-b py-3 text-left text-sm font-semibold">{label}</button>
             ))}
             <button onClick={() => navigate("provider")} className="block w-full py-3 text-left text-sm font-semibold">Provider Portal</button>
-            <button onClick={() => navigate(user ? "dashboard" : "auth")} className="mt-2 w-full rounded-xl bg-[var(--dwello-primary)] py-3 font-bold text-white">{user ? "My dashboard" : "Login / Register"}</button>
+            <button onClick={() => navigate(user ? (user.role === "provider" ? "provider" : "dashboard") : "auth")} className="mt-2 w-full rounded-xl bg-[var(--dwello-primary)] py-3 font-bold text-white">{user ? "My dashboard" : "Login / Register"}</button>
           </div>
         )}
       </header>
@@ -2638,7 +2891,7 @@ const ProviderPage = () => {
 {page === "service-detail" && ServiceDetailPage()}
 {page === "bills" && BillsPage()}
 {page === "auth" && AuthPage()}
-{page === "dashboard" && (user ? DashboardPage() : AuthPage())}
+{page === "dashboard" && (user ? (user.role === "provider" ? ProviderPage() : DashboardPage()) : AuthPage())}
 {page === "provider" && ProviderPage()}
 
       <footer className="bg-[#28241F] px-5 py-12 text-[#D8CDBB]">
