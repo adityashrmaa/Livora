@@ -75,6 +75,6 @@ public class SecurityConfig {
 
         source.registerCorsConfiguration("/**", configuration);
 
-        return source
+        return source;
     }
 }
