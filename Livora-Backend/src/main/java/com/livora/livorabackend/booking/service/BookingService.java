@@ -61,13 +61,14 @@ public class BookingService {
     ) {
         User customer = getUser(email);
 
-        if (!request.getEndDate().isAfter(request.getStartDate())) {
+        if (request.getEndDate().isBefore(request.getStartDate())) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "End date must be after start date"
+                    "End date cannot be before start date"
             );
         }
 
+        ensureResourceAvailable(request.getResourceType(), request.getResourceId());
         User owner = getResourceOwner(
                 request.getResourceType(),
                 request.getResourceId()
@@ -87,10 +88,16 @@ public class BookingService {
                                 && (booking.getStatus() == BookingStatus.PENDING
                                 || booking.getStatus() == BookingStatus.CONFIRMED)
                 )
-                .anyMatch(booking ->
-                        request.getStartDate().isBefore(booking.getEndDate())
-                                && request.getEndDate().isAfter(booking.getStartDate())
-                );
+                .anyMatch(booking -> {
+                    // A same-day visit/appointment is represented by equal dates.
+                    // Convert such ranges to a one-day half-open interval for overlap checks.
+                    var requestEndExclusive = request.getEndDate().equals(request.getStartDate())
+                            ? request.getEndDate().plusDays(1) : request.getEndDate();
+                    var existingEndExclusive = booking.getEndDate().equals(booking.getStartDate())
+                            ? booking.getEndDate().plusDays(1) : booking.getEndDate();
+                    return request.getStartDate().isBefore(existingEndExclusive)
+                            && requestEndExclusive.isAfter(booking.getStartDate());
+                });
 
         if (overlap) {
             throw new ResponseStatusException(
@@ -135,15 +142,35 @@ public class BookingService {
     // GET RECEIVED BOOKINGS
     @Transactional(readOnly = true)
     public List<BookingResponse> getReceivedBookings(String email) {
+
         return bookingRepository.findAll().stream()
-                .filter(booking ->
-                        getResourceOwner(
-                                booking.getResourceType(),
-                                booking.getResourceId()
-                        ).getEmail().equals(email)
-                )
+                .filter(booking -> isOwnedByEmail(booking, email))
                 .map(this::mapResponse)
                 .toList();
+    }
+
+    private boolean isOwnedByEmail(Booking booking, String email) {
+
+        return switch (booking.getResourceType()) {
+
+            case PROPERTY -> propertyRepository
+                    .findById(booking.getResourceId())
+                    .map(property ->
+                            property.getOwner().getEmail().equalsIgnoreCase(email))
+                    .orElse(false);
+
+            case APPLIANCE -> applianceRepository
+                    .findById(booking.getResourceId())
+                    .map(appliance ->
+                            appliance.getOwner().getEmail().equalsIgnoreCase(email))
+                    .orElse(false);
+
+            case LOCAL_SERVICE -> localServiceRepository
+                    .findById(booking.getResourceId())
+                    .map(service ->
+                            service.getProvider().getEmail().equalsIgnoreCase(email))
+                    .orElse(false);
+        };
     }
 
     // UPDATE BOOKING STATUS
@@ -290,11 +317,6 @@ public class BookingService {
                         .orElseThrow(() -> new ResponseStatusException(
                                 HttpStatus.NOT_FOUND, "Property not found"
                         ));
-                if (!property.isAvailable()) {
-                    throw new ResponseStatusException(
-                            HttpStatus.CONFLICT, "Property is unavailable"
-                    );
-                }
                 yield property.getOwner();
             }
             case APPLIANCE -> {
@@ -302,11 +324,6 @@ public class BookingService {
                         .orElseThrow(() -> new ResponseStatusException(
                                 HttpStatus.NOT_FOUND, "Appliance not found"
                         ));
-                if (!appliance.isAvailable()) {
-                    throw new ResponseStatusException(
-                            HttpStatus.CONFLICT, "Appliance is unavailable"
-                    );
-                }
                 yield appliance.getOwner();
             }
             case LOCAL_SERVICE -> {
@@ -314,14 +331,31 @@ public class BookingService {
                         .orElseThrow(() -> new ResponseStatusException(
                                 HttpStatus.NOT_FOUND, "Service not found"
                         ));
-                if (!service.isAvailable()) {
-                    throw new ResponseStatusException(
-                            HttpStatus.CONFLICT, "Service is unavailable"
-                    );
-                }
                 yield service.getProvider();
             }
         };
+    }
+
+    // Availability is checked only when creating a new request. Existing requests
+    // must remain visible/manageable even if the provider later pauses a listing.
+    private void ensureResourceAvailable(BookingResourceType type, Long resourceId) {
+        boolean available = switch (type) {
+            case PROPERTY -> propertyRepository.findById(resourceId)
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.NOT_FOUND, "Property not found"))
+                    .isAvailable();
+            case APPLIANCE -> applianceRepository.findById(resourceId)
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.NOT_FOUND, "Appliance not found"))
+                    .isAvailable();
+            case LOCAL_SERVICE -> localServiceRepository.findById(resourceId)
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.NOT_FOUND, "Service not found"))
+                    .isAvailable();
+        };
+        if (!available) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This listing is unavailable");
+        }
     }
 
     // MAP BOOKING RESPONSE
