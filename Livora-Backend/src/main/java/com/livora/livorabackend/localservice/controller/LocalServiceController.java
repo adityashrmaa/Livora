@@ -37,6 +37,11 @@ public class LocalServiceController {
         return service.getAll();
     }
 
+    @GetMapping("/mine")
+    public List<ServiceResponse> getMine(Authentication authentication) {
+        return service.getMine(authentication.getName());
+    }
+
     @GetMapping("/{id}")
     public ServiceResponse getById(@PathVariable Long id) {
         return service.getById(id);
