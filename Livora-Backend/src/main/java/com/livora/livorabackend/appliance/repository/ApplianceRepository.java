@@ -18,6 +18,8 @@ public interface ApplianceRepository extends JpaRepository<Appliance, Long> {
 
     List<Appliance> findByAvailableTrue();
 
+    List<Appliance> findByOwner_EmailIgnoreCase(String email);
+
     List<Appliance> findByCategoryAndAvailableTrue(
             ApplianceCategory category);
 }
