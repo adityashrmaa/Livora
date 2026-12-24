@@ -49,6 +49,11 @@ public class ApplianceService {
                 .stream().map(this::toResponse).toList();
     }
 
+    public List<ApplianceResponse> getMine(String email) {
+        return applianceRepository.findByOwner_EmailIgnoreCase(email)
+                .stream().map(this::toResponse).toList();
+    }
+
     public ApplianceResponse getById(Long id) {
         return toResponse(findAppliance(id));
     }
