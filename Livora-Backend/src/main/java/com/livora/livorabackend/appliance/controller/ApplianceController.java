@@ -36,6 +36,11 @@ public class ApplianceController {
         return applianceService.getAll();
     }
 
+    @GetMapping("/mine")
+    public List<ApplianceResponse> getMine(Authentication authentication) {
+        return applianceService.getMine(authentication.getName());
+    }
+
     @GetMapping("/{id}")
     public ApplianceResponse getById(@PathVariable Long id) {
         return applianceService.getById(id);
