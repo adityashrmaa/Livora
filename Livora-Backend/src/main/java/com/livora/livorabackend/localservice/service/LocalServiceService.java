@@ -56,6 +56,11 @@ public class LocalServiceService {
                 .toList();
     }
 
+    public List<ServiceResponse> getMine(String email) {
+        return serviceRepository.findByProvider_EmailIgnoreCase(email)
+                .stream().map(this::mapToResponse).toList();
+    }
+
     public ServiceResponse getById(Long id) {
         return mapToResponse(findService(id));
     }
