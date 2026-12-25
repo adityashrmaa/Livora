@@ -11,6 +11,8 @@ public interface LocalServiceRepository
 
     List<LocalService> findByAvailableTrue();
 
+    List<LocalService> findByProvider_EmailIgnoreCase(String email);
+
     List<LocalService> findByCategoryAndAvailableTrue(
             ServiceCategory category
     );
