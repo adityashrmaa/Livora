@@ -1,5 +1,6 @@
 
 import { useEffect, useState } from "react";
+import ReviewsSection from "./components/ReviewsSection";
 import {
   Home, Search, MapPin, Heart, Menu, X, Sofa, Wrench, Users,
   Building2, User, LogOut, Plus, Trash2, ArrowRight, Star,
@@ -155,7 +156,11 @@ function App() {
   const [expenses, setExpenses] = useState(() => readStore("dwello-expenses", []));
   const [user, setUser] = useState(() => {
     const saved = readStore("dwello-user", null);
-    return saved ? { ...saved, id: saved.id || `legacy-${saved.email || "customer"}`, role: saved.role || "customer" } : null;
+    return saved ? {
+      ...saved,
+      id: saved.id || `legacy-${saved.email || "customer"}`,
+      role: String(saved.role || "customer").toLowerCase() === "provider" ? "provider" : "customer"
+    } : null;
   });
   const [accounts, setAccounts] = useState(() => {
     const stored = readStore("dwello-accounts", demoAccounts);
@@ -279,6 +284,24 @@ function App() {
     loadMarketplace();
     return () => { active = false; };
   }, []);
+
+  // Providers need their complete catalogue, including unavailable listings.
+  // Public catalogue endpoints intentionally return only available items.
+  useEffect(() => {
+    if (user?.role !== "provider" || !localStorage.getItem("livora-token")) return;
+    let active = true;
+    Promise.all([api.get("/appliances/mine"), api.get("/services/mine")])
+      .then(([applianceResult, serviceResult]) => {
+        if (!active) return;
+        setApplianceListings((applianceResult.data || []).map(normalizeAppliance));
+        setServiceListings((serviceResult.data || []).map(normalizeService));
+      })
+      .catch(error => {
+        console.error("Could not load provider catalogue", error);
+        if (active) notify("Could not load all your listings. Please refresh the portal.");
+      });
+    return () => { active = false; };
+  }, [user?.id, user?.role]);
 
   useEffect(() => {
     let active = true;
@@ -607,7 +630,9 @@ const updateBookingStatus = async (requestId, status) => {
   const apiStatus = status === "Accepted" ? "CONFIRMED" :
     status === "Declined" ? "REJECTED" : status.toUpperCase();
   try {
-    const response = await api.patch(`/bookings/${requestId}/status`, { status: apiStatus });
+    const response = status === "Cancelled"
+      ? await api.patch(`/bookings/${requestId}/cancel`)
+      : await api.patch(`/bookings/${requestId}/status`, { status: apiStatus });
     const updated = normalizeBooking(response.data);
     setBookings(old => old.map(item => String(item.id) === String(requestId) ? updated : item));
     notify(`Request marked ${status.toLowerCase()}`);
@@ -1231,6 +1256,11 @@ const ServiceCard = ({ item }) => {
 
   const PropertyDetailPage = () => selected ? (
     <main className="mx-auto max-w-6xl px-5 py-12">
+      <ReviewsSection
+  resourceType="PROPERTY"
+  resourceId={selected.id}
+  user={user}
+/>
       <button onClick={() => navigate("properties")} className="mb-6 text-sm font-semibold text-[var(--dwello-secondary)]">← Back to properties</button>
       <div className="grid gap-8 md:grid-cols-2">
         <img src={selected.image} alt={selected.title} className="h-80 w-full rounded-3xl object-cover" />
@@ -1377,6 +1407,11 @@ const ApplianceDetailPage = () => selectedAppliance ? (
     >
       ← Back to appliances
     </button>
+    <ReviewsSection
+  resourceType="APPLIANCE"
+  resourceId={selectedAppliance.id}
+  user={user}
+/>
 
     <div className="grid gap-8 md:grid-cols-2">
 
@@ -1433,6 +1468,11 @@ const ServiceDetailPage = () => selectedService ? (
       onClick={() => navigate("services")}
       className="mb-6 font-semibold text-[var(--dwello-secondary)]"
     >
+      <ReviewsSection
+  resourceType="LOCAL_SERVICE"
+  resourceId={selectedService.id}
+  user={user}
+/>
       ← Back to services
     </button>
 
@@ -2512,9 +2552,11 @@ const ProviderPage = () => {
                   <p className="mt-1 text-xs text-[#A99578]">{request.location || request.kind || "Property visit"} · {request.rentalMonths ? `${request.rentalMonths} month rental` : request.appointmentDate ? `Requested ${request.appointmentDate}` : request.date || "Date not available"}</p>
                 </div>
                 <div className="flex shrink-0 flex-wrap gap-2">
-                  <button type="button" onClick={() => updateBookingStatus(request.id, "Accepted")} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700">Accept</button>
-                  <button type="button" onClick={() => updateBookingStatus(request.id, "Declined")} className="rounded-lg border border-[var(--dwello-border)] px-3 py-2 text-xs font-bold text-[#51483D] hover:bg-[var(--dwello-sand)]">Decline</button>
-                  <button type="button" onClick={() => updateBookingStatus(request.id, "Completed")} className="rounded-lg border border-[var(--dwello-border)] px-3 py-2 text-xs font-bold text-[var(--dwello-secondary-dark)] hover:bg-[#E5F3F0]">Complete</button>
+                  {(request.status || "Pending") === "Pending" && <>
+                    <button type="button" onClick={() => updateBookingStatus(request.id, "Accepted")} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700">Accept</button>
+                    <button type="button" onClick={() => updateBookingStatus(request.id, "Declined")} className="rounded-lg border border-[var(--dwello-border)] px-3 py-2 text-xs font-bold text-[#51483D] hover:bg-[var(--dwello-sand)]">Decline</button>
+                  </>}
+                  {request.status === "Accepted" && <button type="button" onClick={() => updateBookingStatus(request.id, "Completed")} className="rounded-lg border border-[var(--dwello-border)] px-3 py-2 text-xs font-bold text-[var(--dwello-secondary-dark)] hover:bg-[#E5F3F0]">Complete</button>}
                 </div>
               </article>
             ))}
