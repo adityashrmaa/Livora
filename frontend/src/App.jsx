@@ -211,7 +211,6 @@ function App() {
   });
   const [catalogForm, setCatalogForm] = useState({ kind: "appliance", name: "", category: "", price: "", description: "", image: "", city: "Greater Noida" });
 
-  useEffect(() => { if (user?.id) localStorage.setItem(`dwello-favorites-${user.id}`, JSON.stringify(favorites)); }, [favorites, user?.id]);
   useEffect(() => {
     const legacyExpenses = readStore("dwello-expenses", []);
     const cleanedLegacyExpenses = legacyExpenses.filter(expense => {
@@ -652,11 +651,27 @@ const updateBookingStatus = async (requestId, status) => {
   const totalExpenses = expenses.reduce((sum, item) => sum + Number(item.amount || 0), 0);
 
   const toggleFavorite = id => {
-    setFavorites(old =>
-      old.includes(id) ? old.filter(item => item !== id) : [...old, id]
+  const alreadyFavorite = favorites.includes(id);
+
+  const updatedFavorites = alreadyFavorite
+    ? favorites.filter(item => item !== id)
+    : [...favorites, id];
+
+  setFavorites(updatedFavorites);
+
+  if (user?.id) {
+    localStorage.setItem(
+      `dwello-favorites-${user.id}`,
+      JSON.stringify(updatedFavorites)
     );
-    notify(favorites.includes(id) ? "Removed from saved homes" : "Added to saved homes");
-  };
+  }
+
+  notify(
+    alreadyFavorite
+      ? "Removed from saved homes"
+      : "Added to saved homes"
+  );
+};
 
   // --------------------------------------------------
   // ADVANCED BILL SPLITTER LOGIC
