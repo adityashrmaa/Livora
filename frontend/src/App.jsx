@@ -149,6 +149,7 @@ function App() {
   const [properties, setProperties] = useState([]);
   const [applianceListings, setApplianceListings] = useState([]);
   const [serviceListings, setServiceListings] = useState([]);
+  const [serviceRatings, setServiceRatings] = useState({});
   const [favorites, setFavorites] = useState(() => readStore("dwello-favorites", []));
   const [bookings, setBookings] = useState([]);
   const [apiLoading, setApiLoading] = useState(false);
@@ -283,6 +284,68 @@ function App() {
     loadMarketplace();
     return () => { active = false; };
   }, []);
+useEffect(() => {
+  let active = true;
+
+  const loadServiceRatings = async () => {
+    const validServices = serviceListings.filter(
+      item => item && item.id != null
+    );
+
+    if (validServices.length === 0) {
+      setServiceRatings({});
+      return;
+    }
+
+    const results = await Promise.all(
+      validServices.map(async service => {
+        try {
+          const response = await api.get("/reviews/summary", {
+            params: {
+              type: "LOCAL_SERVICE",
+              resourceId: service.id
+            }
+          });
+
+          const summary = response.data || {};
+
+          return [
+            String(service.id),
+            {
+              averageRating: Number(summary.averageRating) || 0,
+              totalReviews: Number(summary.totalReviews) || 0,
+              loaded: true
+            }
+          ];
+        } catch (error) {
+          console.error(
+            `Could not load rating for service ${service.id}`,
+            error
+          );
+
+          return [
+            String(service.id),
+            {
+              averageRating: 0,
+              totalReviews: 0,
+              loaded: false
+            }
+          ];
+        }
+      })
+    );
+
+    if (active) {
+      setServiceRatings(Object.fromEntries(results));
+    }
+  };
+
+  loadServiceRatings();
+
+  return () => {
+    active = false;
+  };
+}, [serviceListings]);
 
   // Providers need their complete catalogue, including unavailable listings.
   // Public catalogue endpoints intentionally return only available items.
@@ -1090,10 +1153,24 @@ const ServiceCard = ({ item }) => {
 
       <div className="mt-5 flex items-center justify-between gap-3">
         <h3 className="font-bold text-[var(--dwello-text)]">{item.name}</h3>
-        <span className="flex items-center gap-1 text-sm font-semibold text-[#51483D]">
-          <Star size={14} className="fill-yellow-400 text-yellow-400" />
-          {item.rating}
-        </span>
+        {item.ratingSummary?.totalReviews > 0 ? (
+  <span className="flex items-center gap-1 text-sm font-semibold text-[#51483D]">
+    <Star size={14} className="fill-yellow-400 text-yellow-400" />
+    {item.ratingSummary.averageRating.toFixed(1)}
+    <span className="font-normal text-[var(--dwello-muted)]">
+      ({item.ratingSummary.totalReviews}{" "}
+      {item.ratingSummary.totalReviews === 1 ? "review" : "reviews"})
+    </span>
+  </span>
+) : (
+  <span className="text-xs text-[var(--dwello-muted)]">
+    {item.ratingSummary?.loaded === false
+      ? "Rating unavailable"
+      : item.ratingSummary?.loaded
+        ? "No ratings yet"
+        : "Loading ratings..."}
+  </span>
+)}
       </div>
 
       <p className="mt-2 text-sm leading-6 text-[var(--dwello-muted)]">
@@ -1643,7 +1720,7 @@ const ServicesPage = () => {
                 category: item.category || "Other",
                 description: item.description || "Professional home service available on Livora.",
                 price: Number(item.price) || 0,
-                rating: Number(item.rating) || 5
+                ratingSummary: serviceRatings[String(item.id)] || null
               }}
             />
           ))}
