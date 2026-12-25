@@ -1479,17 +1479,20 @@ const ApplianceDetailPage = () => selectedAppliance ? (
 
 const ServiceDetailPage = () => selectedService ? (
   <main className="mx-auto max-w-6xl px-5 py-12">
+
     <button
+      type="button"
       onClick={() => navigate("services")}
       className="mb-6 font-semibold text-[var(--dwello-secondary)]"
     >
-      <ReviewsSection
-  resourceType="LOCAL_SERVICE"
-  resourceId={selectedService.id}
-  user={user}
-/>
       ← Back to services
     </button>
+
+    <ReviewsSection
+      resourceType="LOCAL_SERVICE"
+      resourceId={selectedService.id}
+      user={user}
+    />
 
     <div className="grid gap-8 md:grid-cols-2">
       <div className="flex min-h-80 items-center justify-center rounded-3xl bg-[#E5F3F0]">
