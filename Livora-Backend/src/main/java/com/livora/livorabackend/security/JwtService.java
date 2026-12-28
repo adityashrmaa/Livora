@@ -62,6 +62,6 @@ public class JwtService {
                 .verifyWith(getSigningKey())
                 .build()
                 .parseSignedClaims(token)
-                .getPayload()
+                .getPayload();
     }
 }
